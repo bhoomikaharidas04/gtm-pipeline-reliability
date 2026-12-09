@@ -1,0 +1,21 @@
+weights:
+  signal_types:
+    hiring: 30
+    funding: 25
+    expansion: 20
+    news: 5
+  keywords:
+    engineer: 10
+    devops: 10
+    expansion: 10
+  recency:
+    max_age_days: 30
+    bonus: 10
+  employee_count:
+    min: 20
+    max: 500
+    bonus: 15
+  countries:
+    DE: 5
+    UK: 5
+threshold_hot: 40
