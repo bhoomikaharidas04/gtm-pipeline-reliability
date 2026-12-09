@@ -1,0 +1,83 @@
+
+import logging
+import time
+
+from gtm import db
+from gtm.ingest import load_accounts
+from gtm.retry import PermanentError, TransientError, with_retry
+from gtm.scoring import score_account
+
+
+log = logging.getLogger('gtm.pipeline')
+
+
+def run(csv_path, conn, crm, config, briefer=None, sleep=time.sleep) -> dict:
+    run_id = db.start_run(conn)
+
+    counts = {
+        'read': 0,
+        'inserted': 0,
+        'updated': 0,
+        'synced': 0,
+        'failed': 0
+    }
+
+    log.info('run %s started', run_id)
+
+    try:
+        accounts, report = load_accounts(csv_path)
+
+        for line in report.lines():
+            log.info(line)
+
+        counts['read'] = len(accounts)
+
+        for acc in accounts:
+            acc.update(score_account(acc, config))
+            counts[db.upsert_account(conn, acc)] += 1
+
+            if briefer and acc['is_hot']:
+                result = briefer(acc)
+                acc['brief'] = result['brief']
+
+                db.set_brief(
+                    conn,
+                    acc['account_key'],
+                    result['brief'],
+                    result['confidence']
+                )
+
+            try:
+                with_retry(lambda: crm.upsert(acc), sleep=sleep)
+
+                db.mark_synced(conn, acc['account_key'])
+                counts['synced'] += 1
+
+            except (TransientError, PermanentError) as err:
+                counts['failed'] += 1
+
+                db.log_error(
+                    conn,
+                    run_id,
+                    acc['account_key'],
+                    str(err)
+                )
+
+                log.error(
+                    'sync failed for %s: %s',
+                    acc['domain'],
+                    err
+                )
+
+    except Exception:
+        db.finish_run(conn, run_id, 'crashed', counts)
+        log.exception('run %s crashed', run_id)
+        raise
+
+    status = 'success' if counts['failed'] == 0 else 'partial'
+
+    db.finish_run(conn, run_id, status, counts)
+
+    log.info('run %s finished: %s %s', run_id, status, counts)
+
+    return counts
