@@ -1,0 +1,186 @@
+
+import json
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+SCHEMA = '''
+CREATE TABLE IF NOT EXISTS accounts (
+    account_key TEXT PRIMARY KEY,
+    domain TEXT NOT NULL,
+    company_name TEXT,
+    country TEXT,
+    employee_count INTEGER,
+    score INTEGER,
+    reasons TEXT,
+    is_hot INTEGER,
+    brief TEXT,
+    brief_confidence TEXT,
+    first_seen_at TEXT,
+    updated_at TEXT,
+    synced_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+    run_id TEXT PRIMARY KEY,
+    started_at TEXT,
+    finished_at TEXT,
+    status TEXT,
+    records_read INTEGER,
+    inserted INTEGER,
+    updated INTEGER,
+    synced INTEGER,
+    failed INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS sync_errors (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT,
+    account_key TEXT,
+    error TEXT,
+    created_at TEXT
+);
+'''
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec='seconds')
+
+
+def connect(path: str = 'data/gtm.db') -> sqlite3.Connection:
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(SCHEMA)
+
+    return conn
+
+
+def upsert_account(conn, account: dict) -> str:
+    """Insert or update one account. Returns 'inserted' or 'updated'."""
+
+    key = account['account_key']
+
+    exists = conn.execute(
+        'SELECT 1 FROM accounts WHERE account_key = ?',
+        (key,)
+    ).fetchone()
+
+    conn.execute(
+        '''
+        INSERT INTO accounts (
+            account_key, domain, company_name, country, employee_count,
+            score, reasons, is_hot, first_seen_at, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+
+        ON CONFLICT(account_key) DO UPDATE SET
+            company_name = excluded.company_name,
+            country = excluded.country,
+            employee_count = excluded.employee_count,
+            score = excluded.score,
+            reasons = excluded.reasons,
+            is_hot = excluded.is_hot,
+            updated_at = excluded.updated_at
+        ''',
+        (
+            key,
+            account['domain'],
+            account['company_name'],
+            account['country'],
+            account['employee_count'],
+            account['score'],
+            json.dumps(account['reasons']),
+            int(account['is_hot']),
+            now(),
+            now(),
+        ),
+    )
+
+    conn.commit()
+
+    return 'updated' if exists else 'inserted'
+
+
+def mark_synced(conn, key: str) -> None:
+    conn.execute(
+        'UPDATE accounts SET synced_at = ? WHERE account_key = ?',
+        (now(), key)
+    )
+    conn.commit()
+
+
+def set_brief(conn, key: str, brief: str, confidence: str) -> None:
+    conn.execute(
+        '''
+        UPDATE accounts
+        SET brief = ?, brief_confidence = ?
+        WHERE account_key = ?
+        ''',
+        (brief, confidence, key)
+    )
+    conn.commit()
+
+
+def start_run(conn) -> str:
+    run_id = uuid.uuid4().hex[:8]
+
+    conn.execute(
+        'INSERT INTO runs (run_id, started_at, status) VALUES (?, ?, ?)',
+        (run_id, now(), 'running')
+    )
+
+    conn.commit()
+
+    return run_id
+
+
+def finish_run(conn, run_id: str, status: str, counts: dict) -> None:
+    conn.execute(
+        '''
+        UPDATE runs
+        SET finished_at = ?, status = ?, records_read = ?, inserted = ?,
+            updated = ?, synced = ?, failed = ?
+        WHERE run_id = ?
+        ''',
+        (
+            now(),
+            status,
+            counts['read'],
+            counts['inserted'],
+            counts['updated'],
+            counts['synced'],
+            counts['failed'],
+            run_id,
+        )
+    )
+
+    conn.commit()
+
+
+def log_error(conn, run_id: str, key: str, error: str) -> None:
+    conn.execute(
+        '''
+        INSERT INTO sync_errors (run_id, account_key, error, created_at)
+        VALUES (?, ?, ?, ?)
+        ''',
+        (run_id, key, error, now())
+    )
+
+    conn.commit()
+
+
+def count_accounts(conn) -> int:
+    return conn.execute(
+        'SELECT COUNT(*) FROM accounts'
+    ).fetchone()[0]
+
+
+def top_accounts(conn, limit: int = 5) -> list:
+    return conn.execute(
+        'SELECT * FROM accounts ORDER BY score DESC LIMIT ?',
+        (limit,)
+    ).fetchall()
