@@ -10,7 +10,7 @@ dependencies = [
     "requests",
     "python-dotenv",
     "pyyaml",
-    "anthropic",
+    "google-genai",
     "pytest"
 ]
 
