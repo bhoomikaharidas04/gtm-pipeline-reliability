@@ -11,9 +11,13 @@ dependencies = [
     "python-dotenv",
     "pyyaml",
     "google-genai",
-    "pytest"
+    "pytest",
+    "fastapi",
+    "uvicorn",
+    "httpx",
+    "openpyxl",
+    "psycopg[binary]"
 ]
-
 [tool.setuptools.packages.find]
 where = ["src"]
 

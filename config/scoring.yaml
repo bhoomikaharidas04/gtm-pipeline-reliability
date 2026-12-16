@@ -4,6 +4,8 @@ weights:
     funding: 25
     expansion: 20
     news: 5
+    inbound_lead: 40
+    compliance: 20
   keywords:
     engineer: 10
     devops: 10

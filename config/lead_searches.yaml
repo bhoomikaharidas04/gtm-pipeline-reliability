@@ -1,0 +1,16 @@
+searches:
+  - name: security_hiring
+    signal_type: hiring
+    query: "SaaS company hires security engineer compliance officer Germany"
+
+  - name: startup_funding
+    signal_type: funding
+    query: "SaaS startup raises Series A funding France"
+
+  - name: enterprise_expansion
+    signal_type: expansion
+    query: "SaaS company launches enterprise plan UK"
+
+  - name: compliance_activity
+    signal_type: compliance
+    query: "SaaS achieves SOC 2 Type II certification Europe"
