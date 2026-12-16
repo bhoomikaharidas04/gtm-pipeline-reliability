@@ -1,16 +1,36 @@
 searches:
   - name: security_hiring
     signal_type: hiring
-    query: "SaaS company hires security engineer compliance officer Germany"
+    query: "SaaS company hires security engineer compliance officer Europe"
 
   - name: startup_funding
     signal_type: funding
-    query: "SaaS startup raises Series A funding France"
+    query: "SaaS startup raises Series A funding Europe"
 
   - name: enterprise_expansion
     signal_type: expansion
-    query: "SaaS company launches enterprise plan UK"
+    query: "SaaS company launches enterprise plan Europe"
 
   - name: compliance_activity
     signal_type: compliance
     query: "SaaS achieves SOC 2 Type II certification Europe"
+  
+  - name: wellfound_european_saas_hiring
+    signal_type: hiring
+    query: 'site:wellfound.com/jobs European B2B SaaS startup hiring'
+
+  - name: linkedin_european_saas_hiring
+    signal_type: hiring
+    query: 'site:linkedin.com/jobs/view European B2B SaaS software company hiring'
+
+  - name: remote_rocketship_european_hiring
+    signal_type: hiring
+    query: 'site:remoterocketship.com European SaaS startup jobs'
+
+  - name: ycombinator_jobs_europe
+    signal_type: hiring
+    query: 'site:ycombinator.com/jobs European B2B SaaS startup hiring'
+
+  - name: ycombinator_company_discovery
+    signal_type: expansion
+    query: 'site:ycombinator.com/companies European B2B SaaS startup'

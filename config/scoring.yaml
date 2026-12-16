@@ -13,12 +13,42 @@ weights:
   recency:
     max_age_days: 30
     bonus: 10
+  
+weights:
+  signal_types:
+    hiring: 35
+    funding: 25
+    expansion: 20
+    news: 5
+    inbound_lead: 40
+    compliance: 25
+
+  keywords:
+    security: 15
+    compliance: 15
+    engineer: 8
+    devops: 10
+    infrastructure: 10
+    grc: 15
+    expansion: 8
+
+  recency:
+    max_age_days: 30
+    bonus: 10
+
   employee_count:
     min: 20
     max: 500
     bonus: 15
+
   countries:
     DE: 5
     UK: 5
+    FR: 5
+    NL: 5
+    IE: 5
+    SE: 5
+  continents:
+    Europe: 5
 threshold_hot: 40
 max_signal_age_days: 90
