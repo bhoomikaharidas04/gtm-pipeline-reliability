@@ -1,3 +1,4 @@
+
 from datetime import date
 
 import yaml
@@ -24,7 +25,6 @@ def score_account(
         points += pts
         reasons.append(f'+{pts} {why}')
 
-    # Only signals that are not too old can earn points.
     max_age = config.get('max_signal_age_days', 90)
 
     fresh = [
@@ -35,39 +35,50 @@ def score_account(
     if not fresh:
         reasons.append(f'no signals in the last {max_age} days')
 
-    # Score each distinct signal type once.
+    # Signal types
     for signal_type in sorted({s['type'] for s in fresh}):
         pts = w['signal_types'].get(signal_type, 0)
-
         if pts:
             add(pts, f'{signal_type} signal')
 
-    # Score keywords found in the signal text.
+    # Keywords
     all_text = ' '.join(s['text'].lower() for s in fresh)
 
     for keyword, pts in w['keywords'].items():
         if keyword in all_text:
             add(pts, f'keyword: {keyword}')
 
-    # Give points for recent signals.
+    # Recency
     if fresh:
         newest = max(date.fromisoformat(s['date']) for s in fresh)
 
         if (today - newest).days <= w['recency']['max_age_days']:
             add(w['recency']['bonus'], 'recent signal')
 
-    # Give points when employee count is in the target range.
-    emp = w['employee_count']
+    # Employee count
+    emp = w.get('employee_count', {})
+    employee_count = account.get('employee_count')
 
-    if emp['min'] <= account['employee_count'] <= emp['max']:
+    if (
+        employee_count is not None
+        and emp.get('min') is not None
+        and emp.get('max') is not None
+        and emp['min'] <= employee_count <= emp['max']
+    ):
         add(emp['bonus'], 'employee count in target range')
 
-    # Give points for target countries.
-    country = account['country']
-    country_pts = w['countries'].get(country, 0)
+    # Geography: country bonus takes priority over continent bonus
+    country = account.get('country', '').upper()
+    country_pts = w.get('countries', {}).get(country, 0)
 
     if country_pts:
         add(country_pts, f'country: {country}')
+    else:
+        continent = account.get('continent', '')
+        continent_pts = w.get('continents', {}).get(continent, 0)
+
+        if continent_pts:
+            add(continent_pts, f'continent: {continent}')
 
     return {
         'score': points,
