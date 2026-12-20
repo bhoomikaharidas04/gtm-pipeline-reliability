@@ -1,21 +1,5 @@
 weights:
   signal_types:
-    hiring: 30
-    funding: 25
-    expansion: 20
-    news: 5
-    inbound_lead: 40
-    compliance: 20
-  keywords:
-    engineer: 10
-    devops: 10
-    expansion: 10
-  recency:
-    max_age_days: 30
-    bonus: 10
-  
-weights:
-  signal_types:
     hiring: 35
     funding: 25
     expansion: 20
@@ -48,7 +32,9 @@ weights:
     NL: 5
     IE: 5
     SE: 5
+
   continents:
     Europe: 5
+
 threshold_hot: 40
 max_signal_age_days: 90
