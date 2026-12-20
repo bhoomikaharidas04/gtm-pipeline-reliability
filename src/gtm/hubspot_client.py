@@ -3,6 +3,7 @@ import requests
 
 from gtm.retry import PermanentError, TransientError
 
+
 BASE = "https://api.hubapi.com"
 
 
@@ -55,11 +56,11 @@ class HubSpotCRM:
         props = {
             "name": account["company_name"],
             "domain": account["domain"],
-            "numberofemployees": str(account["employee_count"]),
         }
 
-        if account.get("brief"):
-            props["description"] = account["brief"]
+        # 0 means "unknown": never overwrite a real CRM value with it
+        if account["employee_count"] > 0:
+            props["numberofemployees"] = str(account["employee_count"])
 
         search = {
             "filterGroups": [{
@@ -88,6 +89,10 @@ class HubSpotCRM:
             )
 
             return "updated"
+
+        # Description only on create, so we never erase a rep's notes
+        if account.get("brief"):
+            props["description"] = account["brief"]
 
         self._request(
             "POST",

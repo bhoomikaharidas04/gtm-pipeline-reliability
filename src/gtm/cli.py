@@ -1,6 +1,6 @@
-
 import logging
 import os
+import sys
 
 from dotenv import load_dotenv
 
@@ -33,13 +33,13 @@ def main() -> None:
 
     briefer = generate_brief if os.getenv('GEMINI_API_KEY') else None
 
-    counts = run(
-        'data/sample_accounts.csv',
-        conn,
-        get_crm(),
-        load_config(),
-        briefer=briefer
-    )
+    path = sys.argv[1] if len(sys.argv) > 1 else 'data/sample_accounts.csv'
+
+    try:
+        counts = run(path, conn, get_crm(), load_config(), briefer=briefer)
+    except Exception as err:
+        alert.send(f'GTM pipeline CRASHED: {type(err).__name__}. Check logs.')
+        raise
 
     alert.send(
         alert.build_message(db.top_accounts(conn), counts)

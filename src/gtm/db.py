@@ -42,6 +42,14 @@ CREATE TABLE IF NOT EXISTS sync_errors (
     error TEXT,
     created_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS signals (
+    account_key TEXT NOT NULL,
+    type TEXT NOT NULL,
+    text TEXT NOT NULL,
+    date TEXT NOT NULL,
+    UNIQUE (account_key, type, text, date)
+);
 '''
 
 
@@ -57,6 +65,33 @@ def connect(path: str = 'data/gtm.db') -> sqlite3.Connection:
     conn.executescript(SCHEMA)
 
     return conn
+
+
+def add_signals(conn, key: str, signals: list[dict]) -> None:
+    for s in signals:
+        conn.execute(
+            '''
+            INSERT INTO signals (account_key, type, text, date)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT DO NOTHING
+            ''',
+            (key, s['type'], s['text'], s['date'])
+        )
+    conn.commit()
+
+
+def get_signals(conn, key: str) -> list[dict]:
+    rows = conn.execute(
+        'SELECT type, text, date FROM signals WHERE account_key = ?',
+        (key,)
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_account(conn, key: str):
+    return conn.execute(
+        'SELECT * FROM accounts WHERE account_key = ?', (key,)
+    ).fetchone()
 
 
 def upsert_account(conn, account: dict) -> str:
@@ -84,7 +119,11 @@ def upsert_account(conn, account: dict) -> str:
             score = excluded.score,
             reasons = excluded.reasons,
             is_hot = excluded.is_hot,
-            updated_at = excluded.updated_at
+            updated_at = excluded.updated_at,
+            brief = CASE WHEN excluded.is_hot = 1
+                         THEN accounts.brief END,
+            brief_confidence = CASE WHEN excluded.is_hot = 1
+                                    THEN accounts.brief_confidence END
         ''',
         (
             key,
@@ -181,6 +220,7 @@ def count_accounts(conn) -> int:
 
 def top_accounts(conn, limit: int = 5) -> list:
     return conn.execute(
-        'SELECT * FROM accounts ORDER BY score DESC LIMIT ?',
+        'SELECT * FROM accounts WHERE is_hot = 1 '
+        'ORDER BY score DESC LIMIT ?',
         (limit,)
     ).fetchall()

@@ -33,6 +33,10 @@ def run(csv_path, conn, crm, config, briefer=None, sleep=time.sleep) -> dict:
         counts['read'] = len(accounts)
 
         for acc in accounts:
+            # Keep every signal ever seen, then score on all of them.
+            db.add_signals(conn, acc['account_key'], acc['signals'])
+            acc['signals'] = db.get_signals(conn, acc['account_key'])
+
             acc.update(score_account(acc, config))
             counts[db.upsert_account(conn, acc)] += 1
 
