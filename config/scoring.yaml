@@ -1,6 +1,6 @@
 weights:
   signal_types:
-    hiring: 35
+    hiring: 20
     funding: 25
     expansion: 20
     news: 5
