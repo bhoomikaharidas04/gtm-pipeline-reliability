@@ -58,16 +58,51 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 
-def connect(path: str | None = None) -> sqlite3.Connection:
-    if path is None:
-        path = os.getenv('DATABASE_URL', 'data/gtm.db')
+class PostgresConnection:
+    """Lets the SQLite-style queries below run on PostgreSQL."""
 
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    def __init__(self, url: str):
+        import psycopg
+        from psycopg.rows import dict_row
 
-    conn = sqlite3.connect(path)
-    conn.row_factory = sqlite3.Row
+        # Autocommit: one failed query does not block the next one.
+        self.raw = psycopg.connect(
+            url,
+            autocommit=True,
+            row_factory=dict_row
+        )
+
+    def execute(self, sql: str, params: tuple = ()):
+        return self.raw.execute(sql.replace('?', '%s'), params)
+
+    def executescript(self, script: str) -> None:
+        self.raw.execute(
+            script.replace(
+                'INTEGER PRIMARY KEY AUTOINCREMENT',
+                'SERIAL PRIMARY KEY'
+            )
+        )
+
+    def commit(self) -> None:
+        pass  # Autocommit already saved it.
+
+    def close(self) -> None:
+        self.raw.close()
+
+
+def connect(path: str | None = None):
+    path = path or os.getenv('DATABASE_URL') or 'data/gtm.db'
+
+    if path.startswith(('postgres://', 'postgresql://')):
+        conn = PostgresConnection(path)
+    else:
+        if path != ':memory:':
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+
+        conn = sqlite3.connect(path)
+        conn.row_factory = sqlite3.Row
+
     conn.executescript(SCHEMA)
-
     return conn
 
 
@@ -89,12 +124,14 @@ def get_signals(conn, key: str) -> list[dict]:
         'SELECT type, text, date FROM signals WHERE account_key = ?',
         (key,)
     ).fetchall()
+
     return [dict(row) for row in rows]
 
 
 def get_account(conn, key: str):
     return conn.execute(
-        'SELECT * FROM accounts WHERE account_key = ?', (key,)
+        'SELECT * FROM accounts WHERE account_key = ?',
+        (key,)
     ).fetchone()
 
 
@@ -218,8 +255,8 @@ def log_error(conn, run_id: str, key: str, error: str) -> None:
 
 def count_accounts(conn) -> int:
     return conn.execute(
-        'SELECT COUNT(*) FROM accounts'
-    ).fetchone()[0]
+        'SELECT COUNT(*) AS n FROM accounts'
+    ).fetchone()['n']
 
 
 def top_accounts(conn, limit: int = 5) -> list:
