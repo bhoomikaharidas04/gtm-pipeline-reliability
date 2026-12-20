@@ -1,5 +1,6 @@
 
 import json
+import os
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -57,7 +58,10 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 
-def connect(path: str = 'data/gtm.db') -> sqlite3.Connection:
+def connect(path: str | None = None) -> sqlite3.Connection:
+    if path is None:
+        path = os.getenv('DATABASE_URL', 'data/gtm.db')
+
     Path(path).parent.mkdir(parents=True, exist_ok=True)
 
     conn = sqlite3.connect(path)
