@@ -1,9 +1,9 @@
-
-name: scheduled-run
+name: weekly-pipeline
 
 on:
+  push:
   schedule:
-    - cron: '0 7 * * *'
+    - cron: '0 7 * * 1'
   workflow_dispatch:
 
 jobs:
@@ -23,9 +23,15 @@ jobs:
       - name: Run tests
         run: pytest
 
-      - name: Run GTM pipeline
-        run: python -m gtm.cli
+      - name: Discover, qualify and sync leads
+        if: github.event_name != 'push'
+        run: |
+          python -m gtm.lead_generation --results-per-query 3
+          python -m gtm.leads_to_accounts
+          python -m gtm.cli data/discovered_accounts.csv
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
           HUBSPOT_TOKEN: ${{ secrets.HUBSPOT_TOKEN }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
