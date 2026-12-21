@@ -4,6 +4,5 @@ __pycache__/
 *.db
 .pytest_cache/
 *.egg-info
-outputs/ 
-data/review.csv 
-data/approved_accounts.csv
+outputs/
+data/discovered_accounts.csv
