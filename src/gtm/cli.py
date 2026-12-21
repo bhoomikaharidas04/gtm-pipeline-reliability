@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 from gtm import alert, db
 from gtm.brief import generate_brief
 from gtm.crm_client import FakeCRM
+from gtm.enrichment import build_enricher
 from gtm.pipeline import run
 from gtm.scoring import load_config
 
@@ -46,7 +47,14 @@ def main() -> None:
     briefer = generate_brief if os.getenv('GEMINI_API_KEY') else None
 
     try:
-        counts = run(files[0], conn, crm, load_config(), briefer=briefer)
+        counts = run(
+            files[0],
+            conn,
+            crm,
+            load_config(),
+            briefer=briefer,
+            enricher=None if dry_run else build_enricher(conn)
+        )
     except Exception as err:
         alert.send(f'GTM pipeline CRASHED: {type(err).__name__}. Check logs.')
         raise

@@ -1,4 +1,3 @@
-
 import requests
 
 from gtm.retry import PermanentError, TransientError
@@ -50,17 +49,26 @@ class HubSpotCRM:
         if not resp.content:
             return {}
 
-        return resp.json()
+        # A 200 that is not JSON (for example an error page from a proxy)
+        # must not crash the whole run.
+        try:
+            return resp.json()
+        except ValueError as err:
+            raise PermanentError("response was not valid JSON") from err
 
     def upsert(self, account: dict) -> str:
-        props = {
-            "name": account["company_name"],
-            "domain": account["domain"],
-        }
+        """Create the company in HubSpot, or update it if it exists.
 
-        # 0 means "unknown": never overwrite a real CRM value with it
+        Returns 'created', 'updated', or 'unchanged' (the company exists
+        and there was nothing safe to update).
+
+        Rules that protect what people have entered in HubSpot:
+        - name and description are only sent when the company is created
+        - an unknown employee count (0) is never sent
+        """
+        employees = None
         if account["employee_count"] > 0:
-            props["numberofemployees"] = str(account["employee_count"])
+            employees = str(account["employee_count"])
 
         search = {
             "filterGroups": [{
@@ -82,15 +90,29 @@ class HubSpotCRM:
         if found.get("results"):
             company_id = found["results"][0]["id"]
 
+            changes = {}
+            if employees:
+                changes["numberofemployees"] = employees
+
+            if not changes:
+                return "unchanged"
+
             self._request(
                 "PATCH",
                 f"/crm/v3/objects/companies/{company_id}",
-                json={"properties": props},
+                json={"properties": changes},
             )
 
             return "updated"
 
-        # Description only on create, so we never erase a rep's notes
+        props = {
+            "name": account["company_name"],
+            "domain": account["domain"],
+        }
+
+        if employees:
+            props["numberofemployees"] = employees
+
         if account.get("brief"):
             props["description"] = account["brief"]
 
