@@ -4,13 +4,13 @@
 
 **From raw company signals to prioritized, CRM-ready accounts.**
 
-A Python GTM pipeline that validates and deduplicates company data, scores accounts, generates AI-assisted briefs, syncs records to HubSpot, and reports execution results through Slack.
+A Python pipeline that discovers B2B leads from web searches, checks every source, scores accounts with explainable rules, writes short AI briefs for the hottest ones, syncs records to HubSpot, and reports each run in Slack.
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
-![SQLite](https://img.shields.io/badge/Database-SQLite-003B57?logo=sqlite&logoColor=white)
+![Database](https://img.shields.io/badge/Database-SQLite%20%7C%20PostgreSQL-003B57?logo=postgresql&logoColor=white)
 ![Gemini](https://img.shields.io/badge/AI-Gemini-8E75B2)
 ![HubSpot](https://img.shields.io/badge/CRM-HubSpot-FF7A59?logo=hubspot&logoColor=white)
-![Tests](https://img.shields.io/badge/Tests-32%20functions-informational)
+![FastAPI](https://img.shields.io/badge/Webhook-FastAPI-009688?logo=fastapi&logoColor=white)
 
 </div>
 
@@ -18,132 +18,134 @@ A Python GTM pipeline that validates and deduplicates company data, scores accou
 
 ## Overview
 
-Sales teams need more than a list of companies. They need clean account data, a way to prioritize opportunities, and context that helps them decide who to contact.
+A sales team does not need a list of companies. It needs to know **which account to call today, and why**.
 
-The **GTM Pipeline Reliability Engine** demonstrates that workflow end to end. It takes company signals from a CSV and turns them into scored account records, with optional Gemini briefs, HubSpot synchronization, and Slack reporting.
+This project answers that question end to end. It finds companies showing buying signals (hiring, funding, expansion, compliance activity), cleans and deduplicates them, scores them with rules you can read, explains the best ones in plain language, and puts them in the CRM.
 
-The focus is not just moving data between tools. It is making the pipeline **repeatable, observable, and resilient to common data and API failures**.
+The focus is not just moving data between tools. It is making the pipeline **repeatable, observable, and resilient**: safe to run twice, able to recover from API failures, and unwilling to guess.
 
 ## What it does
 
 | Capability | What happens |
 |---|---|
-| **Data ingestion** | Reads company and signal records from a CSV and validates required fields. |
-| **Normalization** | Standardizes website domains and merges duplicate company records. |
-| **Account scoring** | Applies configurable signal, keyword, recency, employee-count, and country rules. |
-| **AI account briefs** | Uses Gemini to create short call-context briefs for hot accounts. |
-| **CRM synchronization** | Searches HubSpot by normalized domain, then updates or creates a company. |
-| **Failure recovery** | Retries transient CRM errors and records sync failures. |
-| **Run reporting** | Sends a summary to Slack or prints it to the console. |
+| **Lead discovery** | Runs configurable web searches (SerpApi), has Gemini propose companies, then rejects any candidate whose source links or company domain cannot be verified against the search results. |
+| **Quality rules** | Skips leads with no verified domain, a "not a fit" verdict, low confidence, or no evidence. Normalizes countries and records every skip reason. |
+| **Normalization** | Standardizes website domains and merges duplicate companies into one account. |
+| **Enrichment** | Looks up an unknown employee count from the company domain (Apollo first, Exa as fallback). Answers are cached, spend is capped per run, and a failed lookup leaves the count unknown. |
+| **Scoring** | Applies configurable signal, keyword, recency, size and country rules. Every score comes with its reasons. |
+| **AI briefs** | For hot accounts only, Gemini writes a short call brief from **fresh signals only**, with today's date supplied, and the output is validated. |
+| **CRM sync** | Searches HubSpot by domain, then creates or updates the company without overwriting data people entered. |
+| **Failure recovery** | Retries transient errors with backoff, records permanent ones, and never fails the whole run over one account. |
+| **Run reporting** | Posts one Slack summary per run, listing only that run's hot accounts. |
+| **Inbound webhook** | Accepts leads from a web form, scores them and syncs them the same way. |
 
 ## Architecture
 
 ```mermaid
-flowchart TD
-    A["Company signals CSV"] --> B["Validate & normalize"]
-    B --> C["Merge duplicate domains"]
-    C --> D["Score accounts<br/>YAML rules"]
-    D --> E[("SQLite")]
-    D --> F{"Hot account?"}
-    F -- Yes --> G["Gemini brief"]
-    F -- No --> H["CRM sync"]
-    G --> H
-    H --> I["HubSpot / FakeCRM"]
-    I --> J["Retry transient failures"]
-    J --> K["Run & error audit"]
-    K --> L["Slack summary / console"]
+flowchart LR
+    A[SerpApi searches] --> B[Gemini extraction]
+    B --> C[Check sources and domains]
+    C --> D[Quality rules]
+    D --> E[Normalize and dedupe]
+    W[Inbound webhook] --> G
+    E --> F[Enrich employee count]
+    F --> G[Score with YAML rules]
+    G --> H[(SQLite or PostgreSQL)]
+    H --> I[Gemini brief for hot accounts]
+    I --> J[HubSpot sync with retry]
+    J --> K[Slack run summary]
 ```
-
-## Tech stack
-
-- **Language:** Python 3.10+
-- **Database:** SQLite
-- **Configuration:** YAML, `python-dotenv`
-- **AI:** Google Gemini API (`google-genai`)
-- **CRM:** HubSpot CRM API
-- **Notifications:** Slack Incoming Webhooks
-- **HTTP:** Requests
-- **Testing:** pytest
-- **Automation:** GitHub Actions
 
 ## How the pipeline works
 
-### 1. Ingest and clean
+### 1. Discover leads
 
-The pipeline reads `data/sample_accounts.csv`, then:
+`python -m gtm.lead_generation` reads the searches in `config/lead_searches.yaml`, collects results through SerpApi, and asks Gemini to propose companies as structured JSON. Plain code then checks the AI's work:
 
-- Rejects records with a missing or unusable website.
-- Rejects records with a `signal_date` that cannot be parsed as an ISO date.
-- Normalizes website values into domains.
-- Merges records that resolve to the same domain, retaining their signals.
-- Repairs invalid `employee_count` values by setting them to `0` and recording the repair.
+- Every cited source URL must be one of the search results that was actually returned.
+- The company's website must match the company, and job boards or social pages do not count as a company website.
+- The signal type must be one the project knows.
 
-A SHA-256-derived account key is generated from the normalized domain. This gives domain variants a consistent account identity.
+Leads that pass are written to `outputs/leads.json` and an Excel workbook. Candidates that cannot be verified are kept separately as *unresolved* or *rejected*, with a reason. Search results are cached, so `--reuse-cache` re-runs the AI step without new searches.
 
-### 2. Score accounts
+### 2. Apply quality rules
 
-Scoring rules live in `config/scoring.yaml`, so weights and thresholds can be changed without modifying the scoring implementation.
+`python -m gtm.leads_to_accounts` turns validated leads into pipeline input (`data/discovered_accounts.csv`). A lead is skipped if it has no domain, is marked `not_fit`, has low confidence, or has no evidence. It also:
+
+- converts a clear single country to a two-letter code, and leaves regions or lists blank,
+- uses the discovery day as the signal date when the source gave none, and counts how many were estimated,
+- sets the employee count to `0`, which means unknown.
+
+Every run prints how many leads were read, kept and skipped, and why.
+
+### 3. Normalize and deduplicate
+
+Websites are reduced to a domain (`https://www.Acme.com/about` becomes `acme.com`). The account key is a hash of that domain, so every variant of a company's website resolves to the same account.
+
+### 4. Enrich the employee count
+
+If an account's count is `0`, the pipeline asks Apollo for an estimate by domain, then Exa. An Exa result is trusted only if its site matches the company's domain. Answers are saved in the database, "nobody knows" is remembered for 30 days, failed calls are not remembered as "nobody knows", a provider with a permanent error such as a bad key is skipped for the rest of the run, and lookups per run are capped (`ENRICHMENT_MAX_LOOKUPS`, default 20). Any failure leaves the count unknown. The pipeline never guesses.
+
+### 5. Score accounts
+
+Scoring rules live in `config/scoring.yaml`, so weights and thresholds change without touching code.
 
 | Signal or attribute | Rule | Points |
 |---|---|---:|
-| Signal type | Hiring | +30 |
+| Signal type | Hiring | +20 |
 | Signal type | Funding | +25 |
 | Signal type | Expansion | +20 |
+| Signal type | Compliance | +25 |
 | Signal type | News | +5 |
-| Keyword | `engineer` | +10 |
-| Keyword | `devops` | +10 |
-| Keyword | `expansion` | +10 |
-| Signal recency | Newest eligible signal is within 30 days | +10 |
-| Employee count | 20–500, inclusive | +15 |
-| Country | `DE` | +5 |
-| Country | `UK` | +5 |
+| Signal type | Inbound lead | +40 |
+| Keywords | `security`, `compliance`, `grc` | +15 each |
+| Keywords | `devops`, `infrastructure` | +10 each |
+| Keywords | `engineer`, `expansion` | +8 each |
+| Signal recency | Newest eligible signal within 30 days | +10 |
+| Employee count | 20 to 500, inclusive | +15 |
+| Country | DE, UK, FR, NL, IE, SE | +5 |
 
-An account is classified as **hot** at a score of **40 or higher**.
+An account is **hot** at a score of **40 or higher**. Signals older than `max_signal_age_days` (90) or dated in the future are ignored for scoring. Each distinct signal type counts once per account, and keywords are matched against the combined text of eligible signals.
 
-Signals older than `max_signal_age_days` (currently 90 days) are excluded from signal-type, keyword, and recency scoring. Each distinct signal type is counted once per account; configured keywords are checked against the combined text of eligible signals.
+*These are demonstration rules, not universal sales qualification criteria.*
 
-*These are project demonstration rules, not universal sales qualification criteria.*
+### 6. Generate AI briefs
 
-### 3. Generate AI-assisted briefs
+For hot accounts, Gemini receives structured facts and returns JSON with a short `brief` and a `confidence` of `high`, `medium` or `low`. Rules that keep it honest:
 
-For hot accounts, the pipeline can send structured account facts to Gemini.
+- It only sees **fresh** signals. The full history stays in the database.
+- It is told today's date and instructed to state when an event happened and never to describe an older event as happening now.
+- The reply is validated. A failed call or a malformed reply becomes `No brief generated.` with low confidence.
+- Slack labels low-confidence briefs.
 
-The model is asked to return JSON containing:
+### 7. Sync to HubSpot
 
-- `brief` — a two-to-three-sentence explanation of why a sales representative should call the account.
-- `confidence` — `high`, `medium`, or `low`.
+The client searches HubSpot by domain. If the company exists, only a known employee count is updated. If not, the company is created with name, domain, employee count and the brief as its description. The rules that protect what people have entered:
 
-The response is parsed and validated. If the API call or parsing fails, the fallback is `No brief generated.` with low confidence. Brief generation is skipped when `GEMINI_API_KEY` is not configured.
+- `name` and `description` are sent only when a company is created.
+- An unknown employee count (`0`) is never sent.
+- A 200 response that is not valid JSON is treated as a permanent error instead of crashing the run.
 
-**Configured model:** `gemini-3.5-flash-lite`
+### 8. Retry and report
 
-### 4. Sync to the CRM
+HTTP 429, HTTP 5xx, connection errors and timeouts are treated as transient. They are retried up to five times with exponential backoff and jitter, honoring a numeric `Retry-After` header when supplied. Other 4xx errors are permanent and are recorded without retrying.
 
-When `HUBSPOT_TOKEN` is configured, the pipeline searches HubSpot for a company using its normalized domain:
+Run outcomes and per-account sync errors are stored in the database. At the end of a run, one Slack summary lists the run ID, how many accounts were processed, how many were new or updated, sync success and failure counts, and **only that run's hot accounts**. A crash sends its own alert.
 
-- If a match exists, the company is updated.
-- If no match exists, a new company is created.
+### 9. Accept inbound leads (webhook)
 
-Without a HubSpot token, the CLI uses `FakeCRM`, a local test double that simulates transient failures with a 20% failure rate.
-
-### 5. Retry and report
-
-The HubSpot client treats HTTP 429, HTTP 5xx, connection errors, and timeouts as transient. Other HTTP 4xx errors are treated as permanent and are not retried.
-
-Transient failures are retried for up to five attempts using exponential backoff and jitter. A numeric `Retry-After` header is used when HubSpot supplies one, with jitter added.
-
-The pipeline records run information and CRM sync errors in SQLite. It then builds a summary containing synced and failed account counts and the top-scoring accounts. The summary is sent to Slack when `SLACK_WEBHOOK_URL` is configured; otherwise, it is printed to the console.
+`uvicorn gtm.webhook:app` serves `POST /webhooks/inbound-lead`. It requires an `X-Webhook-Secret` header, validates the payload, finds the company's domain from the website or work email (free-mail addresses are refused), turns a headcount range such as `26-50` into a single number for scoring, adds an `inbound_lead` signal, scores the account, and syncs it in the background. Sending the same lead twice still leaves one account.
 
 ## Reliability decisions
 
-A few implementation choices are central to the project:
-
-- **Stable identity:** normalized domains are used to derive account keys.
-- **Idempotent writes:** SQLite uses `account_key` as the account primary key, so reruns update existing records instead of inserting duplicates.
-- **Configurable scoring:** scoring weights and thresholds are kept outside the Python implementation.
-- **Bounded retries:** transient API failures are retried, while permanent client errors are not.
-- **Auditability:** run outcomes and account-level sync errors are stored for inspection.
-- **Graceful local execution:** Gemini, HubSpot, and Slack integrations can be omitted when running locally.
+- **Stable identity:** account keys are derived from the normalized domain.
+- **Idempotent writes:** `account_key` is the primary key and writes are upserts, so a re-run updates instead of duplicating.
+- **History is kept:** every signal is stored. Only scoring and briefs apply the freshness window.
+- **Evidence before AI output is trusted:** source links and domains are verified in code.
+- **Unknown stays unknown:** missing headcounts and dates are never invented. Estimates are counted and reported.
+- **Bounded retries and bounded spend:** transient failures retry a fixed number of times, and paid lookups are capped.
+- **Auditable runs:** run results and sync errors are recorded and summarized per run.
+- **Safe demos:** `--dry-run` uses a throwaway database and a fake CRM and sends no Slack message.
 
 ## Run it locally
 
@@ -152,175 +154,171 @@ A few implementation choices are central to the project:
 - Python 3.10 or later
 - pip
 
-### 1. Clone the repository
+### 1. Clone and install
 
 ```bash
-git clone <your-repository-url>
+git clone https://github.com/bhoomikaharidas04/gtm-pipeline-reliability.git
 cd gtm-pipeline-reliability
+python -m venv .venv
 ```
 
-### 2. Create a virtual environment
-
-**Windows PowerShell**
-
-```powershell
-py -3.10 -m venv .venv
-.venv\Scripts\Activate.ps1
-```
-
-**macOS / Linux**
+Activate the environment (`.venv\Scripts\Activate.ps1` on Windows PowerShell, `source .venv/bin/activate` on macOS or Linux), then:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-```
-
-### 3. Install dependencies
-
-```bash
-python -m pip install --upgrade pip
 pip install -e .
 ```
 
-### 4. Configure integrations
+### 2. Configure integrations
 
-Copy `.env.example` to `.env` and add the credentials for the integrations you want to use:
-
-```dotenv
-GEMINI_API_KEY=your_gemini_api_key
-HUBSPOT_TOKEN=your_hubspot_private_app_token
-SLACK_WEBHOOK_URL=your_slack_incoming_webhook_url
-```
-
-All three integrations are optional for a local run:
+Copy `.env.example` to `.env` and fill in what you need. Everything is optional except where noted.
 
 | Variable | Purpose | If omitted |
 |---|---|---|
-| `GEMINI_API_KEY` | Gemini account briefs | Brief generation is skipped. |
-| `HUBSPOT_TOKEN` | HubSpot company search/create/update | The CLI uses `FakeCRM`. |
-| `SLACK_WEBHOOK_URL` | Slack run summary | The summary is printed to the console. |
+| `GEMINI_API_KEY` | Lead extraction and account briefs | Discovery cannot run. Briefs are skipped. |
+| `SERPAPI_API_KEY` | Fresh web searches for discovery | Use `--reuse-cache`. |
+| `DATABASE_URL` | PostgreSQL connection string | SQLite file at `data/gtm.db`. |
+| `HUBSPOT_TOKEN` | HubSpot company search, create and update | A fake CRM that simulates failures is used. |
+| `SLACK_WEBHOOK_URL` | Slack run summary | The summary is printed. |
+| `WEBHOOK_SECRET` | Shared secret for the inbound webhook | The webhook rejects every request. |
+| `APOLLO_API_KEY`, `EXA_API_KEY` | Employee-count enrichment | Enrichment is skipped. |
+| `ENRICHMENT_MAX_LOOKUPS` | Lookups allowed per run | 20. |
 
-Keep `.env` private. Never commit API keys, access tokens, or webhook URLs.
+Keep `.env` private. Never commit keys, tokens or webhook URLs.
 
-### 5. Run the tests
+### 3. Run the tests
 
 ```bash
 pytest
 ```
 
-The repository contains **32 test functions across nine test files**. See [Testing](#testing) for the coverage breakdown.
+### 4. Try the demo safely
 
-### 6. Run the pipeline
+`data/sample_accounts.csv` contains made-up companies chosen to exercise duplicates, bad dates and a bad employee count. A dry run touches nothing:
 
 ```bash
-python -m gtm.cli
+python -m gtm.cli data/sample_accounts.csv --dry-run
 ```
 
-The CLI loads environment variables from `.env`, reads `data/sample_accounts.csv`, and connects to `data/gtm.db`. It scores and stores accounts, performs the configured CRM upserts, and sends or prints a run summary.
+It prints the per-run summary. No database, CRM or Slack message is used. If `GEMINI_API_KEY` is set, it still calls Gemini.
 
-The first run creates account records. Subsequent runs update records with matching domains rather than inserting duplicates. CRM sync failures are recorded and reflected in the run status.
+### 5. Run the real pipeline
 
-## Sample input
+```bash
+python -m gtm.lead_generation --results-per-query 3
+python -m gtm.leads_to_accounts
+python -m gtm.cli data/discovered_accounts.csv
+```
 
-The included `data/sample_accounts.csv` contains eight input rows. It is designed to exercise multiple pipeline behaviors, including:
+Use a HubSpot test account first. With `HUBSPOT_TOKEN` set, this writes real records.
 
-- Multiple signals for the same company domain.
-- A row with a missing website.
-- An invalid employee-count value.
-- A signal date that can fall outside the configured signal-age limit.
+### 6. Run the webhook
 
-The quality report and final account counts are calculated at runtime rather than hard-coded.
+```bash
+uvicorn gtm.webhook:app --reload
+```
+
+Interactive API docs are at `http://127.0.0.1:8000/docs`. To send a test lead (PowerShell):
+
+```powershell
+$headers = @{ 'X-Webhook-Secret' = 'your-secret' }
+$body = @{ company_name = 'Acme'; email = 'jo@acme.io'; country = 'Germany'; headcount = '26-50' } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/webhooks/inbound-lead -Headers $headers -ContentType 'application/json' -Body $body
+```
+
+A valid request returns `202` with the account key and score. A wrong secret returns `401`, and a lead with no company website or work email returns `422`.
 
 ## Testing
 
-There are **32 test functions across nine test files**:
+The suite has **73 test functions across 17 test files** as of this writing. Run `pytest` for the current result in your environment.
 
-| Test file | Coverage |
+| Area | What the tests cover |
 |---|---|
-| `test_alert.py` | Summary content and fallback to scoring reasons |
-| `test_brief.py` | Valid and code-fenced JSON, invalid confidence, fallback, successful output |
-| `test_db.py` | Insert/upsert behavior and run audit records |
-| `test_hubspot.py` | 429/5xx transient errors, 4xx permanent errors, empty successful responses |
-| `test_ingest.py` | Duplicate merging, rejected rows, employee-count repair |
-| `test_normalize.py` | Domain variants and stable account keys |
-| `test_pipeline.py` | Duplicate-free reruns and recovery from simulated failures |
-| `test_retry.py` | Recovery, max attempts, permanent errors, exponential backoff |
-| `test_scoring.py` | Hot/weak accounts, unknown signal types, stale signals, configurable age limit |
+| Ingest and normalization | Domain variants, duplicate merging, rejected rows, bad employee counts. |
+| Scoring | Hot and weak accounts, unknown signal types, stale and future signals, window edges. |
+| Stale signals | Old and future signals never reach the brief, fresh ones do, full history stays in the database. |
+| Database | Upserts, run audit records, one account per key. |
+| Pipeline | Re-running creates no duplicates, and accounts recover from simulated CRM failures. |
+| Retry | Recovery, maximum attempts, permanent errors not retried, backoff growth. |
+| HubSpot | Error mapping, creating versus updating, name and description never overwritten, non-JSON responses. |
+| Briefs | Valid and fenced JSON, bad confidence values, fallback on failure. |
+| Lead discovery | Made-up source URLs rejected, job boards rejected as company sites, duplicates merged. |
+| Quality rules | Country codes, skip reasons, estimated dates. |
+| Enrichment | Apollo and Exa parsing, domain matching, caching, spend cap, provider failure handling. |
+| Slack summary | Only the current run's accounts are listed, low-confidence briefs are labelled. |
+| Webhook | Secret required, duplicate leads, free email refused, headcount ranges. |
 
-Run `pytest` to see the result in your environment. The test count describes the test functions present in the repository; it is not a claim that the suite has passed in every environment.
+All external services are replaced by test doubles, so the tests need no keys and make no network calls.
 
 ## Scheduled execution
 
-The GitHub Actions workflow is defined in `.github/workflows/run.yaml`.
+The GitHub Actions workflow in `.github/workflows/run.yaml` runs every **Monday at 07:00 UTC** and can also be started by hand. It installs the project, runs `pytest`, and then runs discovery, the quality rules and the pipeline. Tests also run on every push.
 
-- Runs daily at **07:00 UTC**.
-- Supports manual execution through `workflow_dispatch`.
-- Uses GitHub-hosted Ubuntu runners and Python 3.12.
-- Installs the project, runs `pytest`, and then executes `python -m gtm.cli`.
-- Reads `GEMINI_API_KEY`, `HUBSPOT_TOKEN`, and `SLACK_WEBHOOK_URL` from repository secrets.
+Add these repository secrets: `GEMINI_API_KEY`, `SERPAPI_API_KEY`, `DATABASE_URL`, `HUBSPOT_TOKEN`, `SLACK_WEBHOOK_URL`, `APOLLO_API_KEY` and `EXA_API_KEY`.
 
-Add the required secrets in the repository settings to enable external integrations during scheduled runs.
-
-> **Database persistence:** GitHub-hosted runners are temporary. The SQLite database created during a scheduled run is not automatically available to the next run. Use a persistent database or configure database/artifact persistence if account history must carry over between runs.
+> **Persistence:** GitHub-hosted runners are temporary, so scheduled runs need a hosted PostgreSQL database (`DATABASE_URL`) to remember accounts between runs.
+>
+> **Writes to HubSpot:** a scheduled run syncs to whatever account `HUBSPOT_TOKEN` belongs to. Use a test account until you trust the results.
 
 ## Project structure
 
 ```text
 gtm-pipeline-reliability/
-├── .github/
-│   └── workflows/
-│       └── run.yaml
+├── .github/workflows/run.yaml
 ├── config/
+│   ├── lead_searches.yaml
 │   └── scoring.yaml
 ├── data/
 │   └── sample_accounts.csv
-├── src/
-│   └── gtm/
-│       ├── alert.py
-│       ├── brief.py
-│       ├── cli.py
-│       ├── crm_client.py
-│       ├── db.py
-│       ├── hubspot_client.py
-│       ├── ingest.py
-│       ├── normalize.py
-│       ├── pipeline.py
-│       ├── retry.py
-│       └── scoring.py
+├── src/gtm/
+│   ├── alert.py              Slack summary
+│   ├── brief.py              Gemini briefs
+│   ├── cli.py                Pipeline entry point
+│   ├── crm_client.py         Fake CRM for tests and demos
+│   ├── db.py                 SQLite and PostgreSQL storage
+│   ├── enrichment.py         Apollo and Exa employee-count lookup
+│   ├── hubspot_client.py     HubSpot client
+│   ├── ingest.py             CSV loading and data-quality report
+│   ├── lead_generation.py    Search, extraction and verification
+│   ├── leads_to_accounts.py  Quality rules for discovered leads
+│   ├── normalize.py          Domains and account keys
+│   ├── pipeline.py           Orchestration
+│   ├── retry.py              Retry with backoff
+│   ├── scoring.py            Rules-based scoring
+│   └── webhook.py            Inbound lead endpoint
 ├── tests/
 ├── .env.example
-├── .gitignore
-└── pyproject.toml
+├── pyproject.toml
+├── LICENSE
+└── README.md
 ```
 
 ## Current limitations
 
-- Input comes from a static CSV; live signal collection and incremental ingestion are not implemented.
-- SQLite is used for local persistence. The scheduled GitHub Actions workflow does not persist the database between runs.
-- HubSpot matching uses a search-then-create/update sequence. Search indexing delays or concurrent runs could still lead to duplicate company creation.
-- Gemini briefs are generated for hot accounts on each run when the API is configured; there is no caching or freshness check.
-- `FakeCRM` is a local test double for development and recovery testing, not a production CRM integration.
-- The workflow runs tests and the pipeline on a schedule but does not include a separate monitoring or metrics service.
+- Lead quality depends on what the web searches return. No person reviews each lead, so the source checks, the confidence filter and the scoring rules decide.
+- Employee counts from data providers are estimates, and some companies have none. Signal dates are estimated from the discovery day when a source gives none.
+- All qualified accounts are synced to HubSpot, not only hot ones.
+- HubSpot matching is a search followed by a create or update. A search that lags behind a write, or a timeout during creation, could still produce a duplicate. Storing HubSpot's company ID would remove this.
+- HubSpot does not receive country, score or signal details. Only name, domain, employee count and the brief are sent.
+- Briefs are regenerated on every run for hot accounts, so their wording changes.
+- The webhook retries its CRM sync within a request but does not queue failures for later, and it is not deployed publicly.
+- There is no separate monitoring or metrics service.
 
-## Potential next improvements
+## Possible next improvements
 
-- Move account and run storage to PostgreSQL or another persistent database.
-- Add incremental ingestion from live company-signal sources.
-- Cache generated briefs and regenerate them only when account signals change.
-- Add CRM batch operations and more explicit rate-limit coordination.
-- Persist HubSpot company IDs to reduce repeated search calls.
-- Add pipeline health metrics and failure notifications.
+- Keep each signal's source link so Slack can show where it came from.
+- Store HubSpot company IDs and update by ID.
+- Skip regenerating a brief when an account's signals have not changed.
+- Track how scores change over time.
+- Sync only hot accounts to the CRM, and add a dry-run flag to the discovery step.
+- Deploy the webhook and add migrations for the database schema.
 
-## Security checklist
+## Security
 
-Before publishing the repository:
-
-- Keep `.env` out of version control. The project's `.gitignore` excludes it, but verify it has not already been committed.
-- If a real credential was committed, revoke and rotate it. Deleting the file from the latest commit does not invalidate an exposed secret.
-- Exclude `.venv/`, `.git/`, `.pytest_cache/`, `*.db`, and generated `*.egg-info/` files from source archives unless there is a specific reason to include them.
-- Store GitHub Actions credentials as repository secrets.
+- Keys live in `.env`, which is ignored by Git. Check that no key was ever committed, and if one was, revoke and replace it. Deleting the file in a later commit does not remove it from history.
+- Do not include `.env`, `.venv/`, `.git/` or `*.db` files in zip files you share.
+- The webhook compares its secret in constant time and rejects every request if no secret is configured.
+- Store credentials for scheduled runs as GitHub repository secrets.
 
 ## License
 
-This project is licensed under the MIT License.
-See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
