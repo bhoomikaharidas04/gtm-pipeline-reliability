@@ -1,11 +1,10 @@
-
 import logging
 import time
 
 from gtm import db
 from gtm.ingest import load_accounts
 from gtm.retry import PermanentError, TransientError, with_retry
-from gtm.scoring import score_account
+from gtm.scoring import fresh_signals, score_account
 
 
 log = logging.getLogger('gtm.pipeline')
@@ -41,7 +40,16 @@ def run(csv_path, conn, crm, config, briefer=None, sleep=time.sleep) -> dict:
             counts[db.upsert_account(conn, acc)] += 1
 
             if briefer and acc['is_hot']:
-                result = briefer(acc)
+                # The brief only sees fresh signals. The full history stays
+                # on acc and in the database.
+                brief_input = dict(
+                    acc,
+                    signals=fresh_signals(
+                        acc['signals'],
+                        config.get('max_signal_age_days', 90)
+                    )
+                )
+                result = briefer(brief_input)
                 acc['brief'] = result['brief']
 
                 db.set_brief(

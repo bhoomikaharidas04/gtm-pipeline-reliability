@@ -1,4 +1,3 @@
-
 from datetime import date
 
 import yaml
@@ -7,6 +6,23 @@ import yaml
 def load_config(path: str = 'config/scoring.yaml') -> dict:
     with open(path, encoding='utf-8') as f:
         return yaml.safe_load(f)
+
+
+def fresh_signals(
+    signals: list[dict],
+    max_age_days: int,
+    today: date | None = None
+) -> list[dict]:
+    """Keep signals dated from today back to max_age_days ago, inclusive.
+
+    Signals older than that, and signals dated in the future, are dropped.
+    """
+    today = today or date.today()
+
+    return [
+        s for s in signals
+        if 0 <= (today - date.fromisoformat(s['date'])).days <= max_age_days
+    ]
 
 
 def score_account(
@@ -27,10 +43,7 @@ def score_account(
 
     max_age = config.get('max_signal_age_days', 90)
 
-    fresh = [
-        s for s in account['signals']
-        if 0 <= (today - date.fromisoformat(s['date'])).days <= max_age
-    ]
+    fresh = fresh_signals(account['signals'], max_age, today)
 
     if not fresh:
         reasons.append(f'no signals in the last {max_age} days')

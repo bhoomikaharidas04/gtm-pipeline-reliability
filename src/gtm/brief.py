@@ -1,6 +1,7 @@
-
 import json
 import logging
+from datetime import date
+
 from google import genai
 
 log = logging.getLogger('gtm.brief')
@@ -10,6 +11,12 @@ MODEL = "gemini-3.5-flash-lite"
 SYSTEM = (
     'You write short account briefs for a sales rep. '
     'Use ONLY the facts in the JSON you are given. Never invent facts. '
+    'Each signal has a date, and the JSON gives today\'s date. '
+    'Treat every signal as dated evidence, not as current activity: '
+    'say when it happened. '
+    'Only call something current, ongoing, recent or happening now if its '
+    'date is within the last 30 days of today. '
+    'Never describe an older event as happening now. '
     'If the facts are thin or unclear, say so and set confidence to low. '
     'Reply with a single JSON object and nothing else, with two keys: '
     'brief (a string of 2-3 sentences explaining why to call this account today) '
@@ -61,6 +68,7 @@ def generate_brief(account: dict, client=None) -> dict:
     client = client or genai.Client()
 
     facts = {
+        'today': date.today().isoformat(),
         'company': account['company_name'],
         'country': account['country'],
         'employees': account['employee_count'],
