@@ -35,3 +35,5 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           HUBSPOT_TOKEN: ${{ secrets.HUBSPOT_TOKEN }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          APOLLO_API_KEY: ${{ secrets.APOLLO_API_KEY }}
+          EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
