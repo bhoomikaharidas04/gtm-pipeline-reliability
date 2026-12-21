@@ -1,4 +1,3 @@
-
 import json
 import os
 import sqlite3
@@ -49,14 +48,14 @@ CREATE TABLE IF NOT EXISTS signals (
     type TEXT NOT NULL,
     text TEXT NOT NULL,
     date TEXT NOT NULL,
-        UNIQUE (account_key, type, text, date)
+    UNIQUE (account_key, type, text, date)
 );
 
-CREATE TABLE IF NOT EXISTS enrichment (
+CREATE TABLE IF NOT EXISTS enrichments (
     domain TEXT PRIMARY KEY,
-    employee_count INTEGER,
-    source TEXT,
-    fetched_at TEXT
+    employee_count INTEGER NOT NULL,
+    provider TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
 );
 '''
 
@@ -133,28 +132,6 @@ def get_signals(conn, key: str) -> list[dict]:
     ).fetchall()
 
     return [dict(row) for row in rows]
-
-
-def get_enrichment(conn, domain: str):
-    return conn.execute(
-        'SELECT * FROM enrichment WHERE domain = ?', (domain,)
-    ).fetchone()
-
-
-def save_enrichment(conn, domain: str, employee_count: int, source: str) -> None:
-    conn.execute(
-        '''
-        INSERT INTO enrichment (domain, employee_count, source, fetched_at)
-        VALUES (?, ?, ?, ?)
-        ON CONFLICT(domain) DO UPDATE SET
-            employee_count = excluded.employee_count,
-            source = excluded.source,
-            fetched_at = excluded.fetched_at
-        ''',
-        (domain, employee_count, source, now())
-    )
-    conn.commit()
-
 
 
 def get_account(conn, key: str):
@@ -288,9 +265,68 @@ def count_accounts(conn) -> int:
     ).fetchone()['n']
 
 
+def hot_accounts_by_keys(conn, keys: list[str], limit: int = 5) -> list:
+    """The best hot accounts among the given account keys (one run's)."""
+    if not keys:
+        return []
+
+    marks = ', '.join('?' for _ in keys)
+
+    return conn.execute(
+        f'SELECT * FROM accounts WHERE is_hot = 1 '
+        f'AND account_key IN ({marks}) '
+        f'ORDER BY score DESC LIMIT ?',
+        (*keys, limit)
+    ).fetchall()
+
+
 def top_accounts(conn, limit: int = 5) -> list:
     return conn.execute(
         'SELECT * FROM accounts WHERE is_hot = 1 '
         'ORDER BY score DESC LIMIT ?',
         (limit,)
     ).fetchall()
+
+
+def get_enrichment(conn, domain: str):
+    """Retrieve a cached employee-count enrichment."""
+    return conn.execute(
+        '''
+        SELECT
+            domain,
+            employee_count,
+            provider,
+            provider AS source,
+            fetched_at
+        FROM enrichments
+        WHERE domain = ?
+        ''',
+        (domain,)
+    ).fetchone()
+
+
+
+def save_enrichment(
+    conn,
+    domain: str,
+    employee_count: int,
+    provider: str
+) -> None:
+    """Save or update an employee-count enrichment."""
+    conn.execute(
+        '''
+        INSERT INTO enrichments (
+            domain,
+            employee_count,
+            provider,
+            fetched_at
+        )
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(domain) DO UPDATE SET
+            employee_count = excluded.employee_count,
+            provider = excluded.provider,
+            fetched_at = excluded.fetched_at
+        ''',
+        (domain, employee_count, provider, now())
+    )
+    conn.commit()

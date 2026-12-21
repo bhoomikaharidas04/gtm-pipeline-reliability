@@ -1,3 +1,4 @@
+
 import logging
 import time
 
@@ -21,6 +22,8 @@ def run(
 ) -> dict:
     run_id = db.start_run(conn)
 
+    processed = []  # Account keys handled in this run.
+
     counts = {
         'read': 0,
         'inserted': 0,
@@ -40,20 +43,47 @@ def run(
         counts['read'] = len(accounts)
 
         for acc in accounts:
-            # 0 means unknown. Look it up once; the result is cached.
-            if enricher and acc['employee_count'] == 0:
-                acc['employee_count'] = enricher.employee_count(acc['domain'])
+
+            # Enrich employee count only when it is currently unknown.
+            if enricher and not acc.get('employee_count'):
+                try:
+                    enriched_count = enricher.employee_count(
+                        acc['domain']
+                    )
+
+                    if enriched_count and enriched_count > 0:
+                        acc['employee_count'] = enriched_count
+
+                except Exception as err:
+                    # Enrichment is optional. Never crash the main pipeline.
+                    log.warning(
+                        'employee enrichment failed for %s: %s',
+                        acc['domain'],
+                        err
+                    )
 
             # Keep every signal ever seen, then score on all of them.
-            db.add_signals(conn, acc['account_key'], acc['signals'])
-            acc['signals'] = db.get_signals(conn, acc['account_key'])
+            db.add_signals(
+                conn,
+                acc['account_key'],
+                acc['signals']
+            )
 
+            acc['signals'] = db.get_signals(
+                conn,
+                acc['account_key']
+            )
+
+            # Score after enrichment so the updated employee count is considered.
             acc.update(score_account(acc, config))
+
+            processed.append(acc['account_key'])
+
             counts[db.upsert_account(conn, acc)] += 1
 
             if briefer and acc['is_hot']:
-                # The brief only sees fresh signals. The full history stays
-                # on acc and in the database.
+                # The brief only sees fresh signals.
+                # The full history stays on acc and in the database.
                 brief_input = dict(
                     acc,
                     signals=fresh_signals(
@@ -61,6 +91,7 @@ def run(
                         config.get('max_signal_age_days', 90)
                     )
                 )
+
                 result = briefer(brief_input)
                 acc['brief'] = result['brief']
 
@@ -72,7 +103,10 @@ def run(
                 )
 
             try:
-                with_retry(lambda: crm.upsert(acc), sleep=sleep)
+                with_retry(
+                    lambda: crm.upsert(acc),
+                    sleep=sleep
+                )
 
                 db.mark_synced(conn, acc['account_key'])
                 counts['synced'] += 1
@@ -95,6 +129,7 @@ def run(
 
     except Exception:
         db.finish_run(conn, run_id, 'crashed', counts)
+
         log.exception('run %s crashed', run_id)
         raise
 
@@ -102,6 +137,16 @@ def run(
 
     db.finish_run(conn, run_id, status, counts)
 
-    log.info('run %s finished: %s %s', run_id, status, counts)
+    log.info(
+        'run %s finished: %s %s',
+        run_id,
+        status,
+        counts
+    )
+
+    # Extra details for the Slack summary.
+    # Added after the log line so the log stays short.
+    counts['run_id'] = run_id
+    counts['account_keys'] = processed
 
     return counts
