@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 from gtm import alert, db
 from gtm.brief import generate_brief
 from gtm.crm_client import FakeCRM
+from gtm.enrichment import build_enricher
 from gtm.pipeline import run
 from gtm.scoring import load_config
 
@@ -36,7 +37,14 @@ def main() -> None:
     path = sys.argv[1] if len(sys.argv) > 1 else 'data/sample_accounts.csv'
 
     try:
-        counts = run(path, conn, get_crm(), load_config(), briefer=briefer)
+        counts = run(
+            path,
+            conn,
+            get_crm(),
+            load_config(),
+            briefer=briefer,
+            enricher=build_enricher(conn)
+        )
     except Exception as err:
         alert.send(f'GTM pipeline CRASHED: {type(err).__name__}. Check logs.')
         raise

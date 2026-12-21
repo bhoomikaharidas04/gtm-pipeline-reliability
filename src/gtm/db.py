@@ -49,7 +49,14 @@ CREATE TABLE IF NOT EXISTS signals (
     type TEXT NOT NULL,
     text TEXT NOT NULL,
     date TEXT NOT NULL,
-    UNIQUE (account_key, type, text, date)
+        UNIQUE (account_key, type, text, date)
+);
+
+CREATE TABLE IF NOT EXISTS enrichment (
+    domain TEXT PRIMARY KEY,
+    employee_count INTEGER,
+    source TEXT,
+    fetched_at TEXT
 );
 '''
 
@@ -126,6 +133,28 @@ def get_signals(conn, key: str) -> list[dict]:
     ).fetchall()
 
     return [dict(row) for row in rows]
+
+
+def get_enrichment(conn, domain: str):
+    return conn.execute(
+        'SELECT * FROM enrichment WHERE domain = ?', (domain,)
+    ).fetchone()
+
+
+def save_enrichment(conn, domain: str, employee_count: int, source: str) -> None:
+    conn.execute(
+        '''
+        INSERT INTO enrichment (domain, employee_count, source, fetched_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(domain) DO UPDATE SET
+            employee_count = excluded.employee_count,
+            source = excluded.source,
+            fetched_at = excluded.fetched_at
+        ''',
+        (domain, employee_count, source, now())
+    )
+    conn.commit()
+
 
 
 def get_account(conn, key: str):

@@ -10,7 +10,15 @@ from gtm.scoring import fresh_signals, score_account
 log = logging.getLogger('gtm.pipeline')
 
 
-def run(csv_path, conn, crm, config, briefer=None, sleep=time.sleep) -> dict:
+def run(
+    csv_path,
+    conn,
+    crm,
+    config,
+    briefer=None,
+    sleep=time.sleep,
+    enricher=None
+) -> dict:
     run_id = db.start_run(conn)
 
     counts = {
@@ -32,6 +40,10 @@ def run(csv_path, conn, crm, config, briefer=None, sleep=time.sleep) -> dict:
         counts['read'] = len(accounts)
 
         for acc in accounts:
+            # 0 means unknown. Look it up once; the result is cached.
+            if enricher and acc['employee_count'] == 0:
+                acc['employee_count'] = enricher.employee_count(acc['domain'])
+
             # Keep every signal ever seen, then score on all of them.
             db.add_signals(conn, acc['account_key'], acc['signals'])
             acc['signals'] = db.get_signals(conn, acc['account_key'])
